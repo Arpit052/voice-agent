@@ -98,6 +98,11 @@ class RelaySession {
     this.gen++;
     if (this.abort) this.abort.abort();
     this.abort = null;
+    // A reply that never got a word out is dropped from the transcript.
+    const t = this.lastAgentTurn;
+    if (t && !t.text && (t.status === 'thinking' || t.status === 'tool')) {
+      store.updateTurn(this.call, t, { status: 'skipped' });
+    }
   }
 
   cancelEnd() {
@@ -150,6 +155,8 @@ class RelaySession {
             roundText += ev.text;
             parts.push({ text: ev.text });
             say(ev.text);
+          } else if (ev.type === 'meta') {
+            store.updateTurn(this.call, turn, { model: ev.model, retries: (ev.attempts || []).length });
           } else if (ev.type === 'tool_call') {
             calls.push(ev);
             parts.push(ev.part);
@@ -187,7 +194,7 @@ class RelaySession {
       if (err.name === 'AbortError' || stale()) return;
       console.error('[relay] reply failed:', err.message);
       store.addEvent(this.call, { kind: 'error', detail: err.message });
-      const sorry = 'Sorry, I had a small problem there. Could you say that again?';
+      const sorry = spoken ? 'Sorry, I lost my train of thought. Could you say that again?' : 'Sorry, the line is a bit slow right now. Could you say that again?';
       this.token((spoken ? ' ' : '') + sorry, true);
       store.updateTurn(this.call, turn, { text: spoken + sorry, status: 'error' });
       this.history.push({ role: 'assistant', text: sorry });

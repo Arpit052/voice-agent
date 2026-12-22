@@ -150,6 +150,37 @@ async function main() {
   ok(out.map((e) => e.text || '').join('') === 'Sure, checking.' && !out.some((e) => e.text === 'hidden'), 'Gemini stream: text kept, thinking dropped');
   ok(out.at(-1).type === 'tool_call' && out.at(-1).part.thoughtSignature === 'abc', 'Gemini stream: tool call keeps its thought signature');
 
+  // Overloaded primary model -> retry, then fall back to the next model.
+  const tried = [];
+  global.fetch = async (url) => {
+    tried.push(decodeURIComponent(url.split('/models/')[1].split(':')[0]));
+    if (tried.length <= 2) return { ok: false, status: 503, text: async () => '{"error":{"message":"The model is overloaded."}}' };
+    const body = (async function* () {
+      yield Buffer.from(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Hi!' }] } }] })}\n\n`);
+    })();
+    return { ok: true, body };
+  };
+  process.env.GEMINI_FALLBACK_MODELS = 'backup-model';
+  const out2 = [];
+  for await (const ev of gemini.streamReply({ system: 's', history: [{ role: 'user', text: 'hi' }], tools: [] })) out2.push(ev);
+  ok(tried.join(',') === `${config.gemini.model},${config.gemini.model},backup-model`, 'busy model: retried once, then fell back (' + tried.join(' > ') + ')');
+  ok(out2[0].type === 'meta' && out2[0].model === 'backup-model' && out2.at(-1).text === 'Hi!', 'fallback model answers and is reported');
+
+  // A config error (bad key) fails fast instead of retrying.
+  tried.length = 0;
+  global.fetch = async (url) => {
+    tried.push(url);
+    return { ok: false, status: 403, text: async () => '{"error":{"message":"API key not valid."}}' };
+  };
+  let err;
+  try {
+    for await (const _ of gemini.streamReply({ system: 's', history: [], tools: [] }));
+  } catch (e) {
+    err = e;
+  }
+  global.fetch = realFetch;
+  ok(tried.length === 1 && /403/.test(err.message) && /API key not valid/.test(err.message), 'bad key fails fast with a clear message');
+
   console.log(`\n${passed} checks passed`);
   server.close();
   process.exit(0);

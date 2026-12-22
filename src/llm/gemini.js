@@ -36,8 +36,64 @@ function generationConfig() {
   return g;
 }
 
+// Models are tried in order when one is overloaded (429/5xx) or too slow to
+// answer. On a live call a quick answer from a smaller model beats silence.
+const BUSY = new Set([429, 500, 502, 503, 504]);
+const FIRST_BYTE_MS = Number(process.env.GEMINI_TIMEOUT_MS || 7000);
+
+function modelPlan() {
+  const fallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? 'gemini-flash-lite-latest')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const primary = config.gemini.model;
+  // primary twice (a 503 spike often clears in a moment), then the fallbacks
+  return [primary, primary, ...fallbacks.filter((m) => m !== primary)];
+}
+
+async function openStream(body, signal) {
+  const plan = modelPlan();
+  const failures = [];
+  for (let i = 0; i < plan.length; i++) {
+    const model = plan[i];
+    if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    if (i > 0 && plan[i] === plan[i - 1]) await new Promise((r) => setTimeout(r, 400));
+
+    const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    signal?.addEventListener('abort', onAbort);
+    const timer = setTimeout(() => ac.abort(), FIRST_BYTE_MS);
+    try {
+      const res = await fetch(`${BASE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
+        body: JSON.stringify(body),
+        signal: ac.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        res.model = model;
+        res.attempts = failures;
+        return res;
+      }
+      const text = await res.text().catch(() => '');
+      const short = (text.match(/"message":\s*"([^"]+)"/) || [])[1] || text.slice(0, 160);
+      failures.push(`${model} ${res.status}`);
+      if (!BUSY.has(res.status)) throw new Error(`Gemini ${res.status} (${model}): ${short}`);
+    } catch (err) {
+      clearTimeout(timer);
+      if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      if (err.name === 'AbortError') failures.push(`${model} timeout`);
+      else if (/^Gemini \d/.test(err.message)) throw err;
+      else failures.push(`${model} ${err.message}`);
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+    }
+  }
+  throw new Error(`Gemini busy, every model failed: ${failures.join(', ')}`);
+}
+
 async function* streamReply({ system, history, tools, signal }) {
-  const url = `${BASE}/models/${encodeURIComponent(config.gemini.model)}:streamGenerateContent?alt=sse`;
   const body = {
     systemInstruction: { parts: [{ text: system }] },
     contents: toContents(history),
@@ -45,16 +101,8 @@ async function* streamReply({ system, history, tools, signal }) {
   };
   if (tools && tools.length) body.tools = [{ functionDeclarations: tools }];
 
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
-    body: JSON.stringify(body),
-    signal,
-  });
-  if (!res.ok) {
-    const text = await res.text().catch(() => '');
-    throw new Error(`Gemini ${res.status}: ${text.slice(0, 300)}`);
-  }
+  const res = await openStream(body, signal);
+  yield { type: 'meta', model: res.model, attempts: res.attempts };
 
   const decoder = new TextDecoder();
   let buffer = '';

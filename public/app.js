@@ -97,7 +97,8 @@
     } else {
       body = esc(t.text);
     }
-    const lat = t.role === 'agent' && t.firstTokenMs != null ? `<span class="lat mono">${t.firstTokenMs} ms</span>` : '';
+    let lat = t.role === 'agent' && t.firstTokenMs != null ? `<span class="lat mono">${t.firstTokenMs} ms</span>` : '';
+    if (t.retries) lat += `<span class="lat" title="${esc(t.model || '')}">${t.retries} retr${t.retries > 1 ? 'ies' : 'y'}</span>`;
     return `<li class="turn ${t.role}"><div class="who"><b>${esc(who)}</b>${at}${lat}</div><div class="bubble">${body}</div></li>`;
   }
 
@@ -119,12 +120,13 @@
   function transcriptHTML(call, withPartial) {
     let html = '';
     for (const t of call.turns) {
+      if (t.status === 'skipped') continue;
       html += turnHTML(call, t);
       if (t.role === 'agent') html += toolsHTML(call, t.id);
     }
     const p = withPartial && App.partials.get(call.id);
     if (p && call.status === 'live') html += `<li class="turn caller partial"><div class="who"><b>Caller</b>…</div><div class="bubble">${esc(p)}</div></li>`;
-    for (const e of call.events.filter((x) => x.kind === 'error')) html += `<li class="sys">Problem: ${esc(e.detail)}</li>`;
+    for (const e of call.events.filter((x) => x.kind === 'error')) html += `<li class="sys" title="${esc(e.detail)}">Problem: ${esc(e.detail.slice(0, 140))}</li>`;
     if (call.status === 'ended') html += `<li class="sys">Call ended${call.outcome ? ' · ' + esc(call.outcome) : ''}</li>`;
     return html;
   }
