@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>Voice agent</title>
+  <meta name="theme-color" content="#06070a" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="preload" href="/fonts/geist-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
+
+  <header class="top">
+    <a class="brand" href="/" aria-label="Home">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <span class="brand-name" id="appName">Voice agent</span>
+    </a>
+    <nav class="tabs" role="tablist">
+      <button class="tab is-on" data-view="talk" role="tab" aria-selected="true">Talk</button>
+      <button class="tab" data-view="calls" role="tab" aria-selected="false">Calls <span class="count" id="callCount">0</span></button>
+    </nav>
+    <div class="pills">
+      <span class="pill" id="brainPill" title="Language model"><span class="dot"></span><span>Brain</span><b id="brainName">…</b></span>
+      <span class="pill" id="phonePill" title="Twilio phone line"><span class="dot"></span><span>Line</span><b id="phoneName">…</b></span>
+    </div>
+  </header>
+
+  <!-- TALK ---------------------------------------------------------------->
+  <main class="view view-talk is-on" id="view-talk">
+    <section class="stage glass">
+      <div class="stage-head">
+        <p class="eyebrow" id="agentName">Agent</p>
+        <p class="timer mono" id="timer">00:00</p>
+      </div>
+
+      <div class="orb-wrap">
+        <canvas id="orb" aria-hidden="true"></canvas>
+        <p class="orb-state" id="orbState" aria-live="polite">Ready when you are</p>
+      </div>
+
+      <div class="controls">
+        <button class="btn-call" id="callBtn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>
+          <span id="callLabel">Start a test call</span>
+        </button>
+        <button class="btn-ghost" id="muteBtn" disabled aria-pressed="false" title="Mute microphone">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11z"/></svg>
+        </button>
+      </div>
+
+      <form class="typebar" id="typeForm" autocomplete="off">
+        <input id="typeInput" placeholder="Or type what the caller says…" aria-label="Type as the caller" disabled />
+        <button type="submit" class="btn-send" aria-label="Send" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
+        </button>
+      </form>
+      <p class="hint" id="talkHint">Runs in your browser with the same engine a phone call uses. Headphones help.</p>
+
+      <div class="divider"><span>or on a real phone</span></div>
+
+      <div class="phone-row">
+        <div>
+          <p class="label">Dial</p>
+          <p class="big-number mono" id="dialNumber">Not connected yet</p>
+        </div>
+        <form class="callme" id="callMeForm" autocomplete="off">
+          <input id="callMeTo" inputmode="tel" placeholder="+91 98765 43210" aria-label="Your phone number" />
+          <input id="callMeCode" class="code" placeholder="Code" aria-label="Access code" />
+          <button class="btn-small" type="submit">Call me</button>
+        </form>
+      </div>
+      <p class="hint" id="callMeMsg"></p>
+    </section>
+
+    <section class="live glass">
+      <div class="metrics" id="metrics">
+        <div class="metric">
+          <p class="label">First word, median</p>
+          <p class="value"><b id="mP50">–</b><small>ms</small></p>
+        </div>
+        <div class="metric">
+          <p class="label">Slowest 10%</p>
+          <p class="value"><b id="mP90">–</b><small>ms</small></p>
+        </div>
+        <div class="metric">
+          <p class="label">Interruptions</p>
+          <p class="value"><b id="mInt">0</b><small>handled</small></p>
+        </div>
+        <div class="metric">
+          <p class="label">Actions</p>
+          <p class="value"><b id="mTools">0</b><small>tool calls</small></p>
+        </div>
+        <div class="spark" id="spark" aria-label="First-word latency per reply"></div>
+      </div>
+
+      <div class="transcript-head">
+        <p class="eyebrow">Live transcript</p>
+        <p class="sub" id="liveMeta">No call yet</p>
+      </div>
+      <ol class="transcript" id="transcript" aria-live="polite">
+        <li class="empty">
+          <p class="serif">Every word, tool call and interruption shows up here as it happens.</p>
+          <p class="hint">Start a test call, or ring the number. Phone calls appear here live too.</p>
+        </li>
+      </ol>
+    </section>
+  </main>
+
+  <!-- CALLS --------------------------------------------------------------->
+  <main class="view view-calls" id="view-calls">
+    <section class="call-list glass">
+      <p class="eyebrow">Recent calls</p>
+      <ul id="callList"><li class="empty hint">Calls will be listed here.</li></ul>
+    </section>
+    <section class="call-detail glass" id="callDetail">
+      <div class="empty center">
+        <p class="serif">Pick a call to replay it.</p>
+      </div>
+    </section>
+  </main>
+
+  <script src="/orb.js"></script>
+  <script src="/app.js"></script>
+  <script src="/talk.js"></script>
+</body>
+</html>

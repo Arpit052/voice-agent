@@ -1,0 +1,7 @@
+node_modules/
+.env
+*.log
+.DS_Store
+AGENTS.md
+CLAUDE.md
+package-lock.json

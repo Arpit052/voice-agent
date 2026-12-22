@@ -1,0 +1,19 @@
+{
+  "name": "voice-agent",
+  "version": "0.1.0",
+  "description": "Real-time phone voice agent on Twilio Conversation Relay with a live call dashboard.",
+  "main": "server.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node test/relay.test.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
