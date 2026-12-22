@@ -109,6 +109,10 @@ async function main() {
   b.sendJ({ type: 'setup', from: 'browser' });
   const greet = await b.turn();
   ok(/thanks for calling/i.test(greet), 'browser session hears the greeting from the server');
+  b.sendJ({ type: 'prompt', voicePrompt: 'please cut the call', last: true });
+  const bye = await b.turn(1500);
+  const endMsg = await b.next('end', 1500);
+  ok(/goodbye/i.test(bye) && endMsg, '"cut the call" hangs up at once, without waiting on the model');
   b.ws.close();
 
   console.log('HTTP');
@@ -150,21 +154,42 @@ async function main() {
   ok(out.map((e) => e.text || '').join('') === 'Sure, checking.' && !out.some((e) => e.text === 'hidden'), 'Gemini stream: text kept, thinking dropped');
   ok(out.at(-1).type === 'tool_call' && out.at(-1).part.thoughtSignature === 'abc', 'Gemini stream: tool call keeps its thought signature');
 
-  // Overloaded primary model -> retry, then fall back to the next model.
+  // Race: primary is overloaded -> the next model answers; a slow model is
+  // overtaken by a faster one.
   const tried = [];
   global.fetch = async (url) => {
-    tried.push(decodeURIComponent(url.split('/models/')[1].split(':')[0]));
-    if (tried.length <= 2) return { ok: false, status: 503, text: async () => '{"error":{"message":"The model is overloaded."}}' };
+    const m = decodeURIComponent(url.split('/models/')[1].split(':')[0]);
+    tried.push(m);
+    if (m === config.gemini.model) return { ok: false, status: 503, text: async () => '{"error":{"message":"The model is overloaded."}}' };
     const body = (async function* () {
       yield Buffer.from(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Hi!' }] } }] })}\n\n`);
     })();
     return { ok: true, body };
   };
-  process.env.GEMINI_FALLBACK_MODELS = 'backup-model';
+  process.env.GEMINI_FALLBACK_MODELS = 'backup-model,third-model';
   const out2 = [];
   for await (const ev of gemini.streamReply({ system: 's', history: [{ role: 'user', text: 'hi' }], tools: [] })) out2.push(ev);
-  ok(tried.join(',') === `${config.gemini.model},${config.gemini.model},backup-model`, 'busy model: retried once, then fell back (' + tried.join(' > ') + ')');
+  ok(tried[0] === config.gemini.model && tried[1] === 'backup-model', 'busy main model: next model starts at once (' + tried.join(' > ') + ')');
   ok(out2[0].type === 'meta' && out2[0].model === 'backup-model' && out2.at(-1).text === 'Hi!', 'fallback model answers and is reported');
+
+  tried.length = 0;
+  global.fetch = async (url, opts) => {
+    const m = decodeURIComponent(url.split('/models/')[1].split(':')[0]);
+    tried.push(m);
+    if (m === config.gemini.model) {
+      // hangs until cancelled
+      return new Promise((_, rej) => opts.signal.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
+    }
+    const body = (async function* () {
+      yield Buffer.from(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Fast' }] } }] })}\n\n`);
+    })();
+    return { ok: true, body };
+  };
+  const t1 = Date.now();
+  const out3 = [];
+  for await (const ev of gemini.streamReply({ system: 's', history: [], tools: [] })) out3.push(ev);
+  const took = Date.now() - t1;
+  ok(out3[0].model === 'backup-model' && took < 2500, `slow main model is overtaken after the hedge delay (${took} ms)`);
 
   // A model that rejects a thinking setting gets the next one, same model.
   const sent = [];

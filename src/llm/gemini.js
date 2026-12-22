@@ -46,71 +46,107 @@ function generationConfig(model) {
   return g;
 }
 
-// Models are tried in order when one is overloaded (429/5xx) or too slow to
-// answer. On a live call a quick answer from a smaller model beats silence.
+// Model race ("hedging"). The first model starts at once; if it hasn't begun
+// answering within HEDGE_MS, the next one starts too, and whichever answers
+// first wins (the others are cancelled). Busy (429/5xx), missing (404) or
+// timed-out models just drop out. On a phone call, a fast answer is the point.
 const BUSY = new Set([429, 500, 502, 503, 504]);
-const FIRST_BYTE_MS = Number(process.env.GEMINI_TIMEOUT_MS || 5000);
+const HEDGE_MS = Number(process.env.GEMINI_HEDGE_MS || 1500);
+const HARD_MS = Number(process.env.GEMINI_TIMEOUT_MS || 8000);
+const missing = new Set(); // models this key can't use (404): skip from now on
 
 function modelPlan() {
-  const fallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? 'gemini-flash-lite-latest')
+  const fallbacks = (process.env.GEMINI_FALLBACK_MODELS ?? 'gemini-3.6-flash,gemini-3.5-flash-lite')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  const primary = config.gemini.model;
-  // primary twice (a 503 spike often clears in a moment), then the fallbacks
-  return [primary, primary, ...fallbacks.filter((m) => m !== primary)];
+  const all = [config.gemini.model, ...fallbacks];
+  const plan = all.filter((m, i) => all.indexOf(m) === i && !missing.has(m));
+  return plan.length ? plan : all.slice(0, 1);
 }
 
-async function openStream(baseBody, signal) {
+const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
+
+function openStream(baseBody, signal) {
   const plan = modelPlan();
   const failures = [];
-  for (let i = 0; i < plan.length; i++) {
-    const model = plan[i];
-    if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-    if (i > 0 && plan[i] === plan[i - 1]) await new Promise((r) => setTimeout(r, 300));
+  const inflight = new Map(); // AbortController -> model
+  let next = 0;
+  let settled = false;
 
-    const ac = new AbortController();
-    const onAbort = () => ac.abort();
-    signal?.addEventListener('abort', onAbort);
-    const timer = setTimeout(() => ac.abort(), FIRST_BYTE_MS);
-    try {
-      const body = { ...baseBody, generationConfig: generationConfig(model) };
-      const res = await fetch(`${BASE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
-        body: JSON.stringify(body),
-        signal: ac.signal,
-      });
-      clearTimeout(timer);
-      if (res.ok) {
-        res.model = model;
-        res.attempts = failures;
-        return res;
+  return new Promise((resolve, reject) => {
+    const finish = (fn, val, keep) => {
+      if (settled) return;
+      settled = true;
+      for (const ac of inflight.keys()) if (ac !== keep) ac.abort();
+      signal?.removeEventListener('abort', onOuterAbort);
+      fn(val);
+    };
+    const onOuterAbort = () => finish(reject, abortError());
+    if (signal?.aborted) return reject(abortError());
+    signal?.addEventListener('abort', onOuterAbort);
+
+    const dropOut = () => {
+      if (settled) return;
+      if (inflight.size === 0) {
+        if (next < plan.length) launch();
+        else finish(reject, new Error(`Gemini busy, every model failed: ${failures.join(', ')}`));
       }
-      const text = await res.text().catch(() => '');
-      const short = (text.match(/"message":\s*"([^"]+)"/) || [])[1] || text.slice(0, 160);
-      // This model doesn't accept that thinking setting: try the next one, same model.
-      if (res.status === 400 && /thinking/i.test(short)) {
-        const next = (thinkingChoice.get(model) || 0) + 1;
-        if (next < THINKING_VARIANTS.length) {
-          thinkingChoice.set(model, next);
-          i--;
-          continue;
+    };
+
+    const attempt = async (model) => {
+      const ac = new AbortController();
+      inflight.set(ac, model);
+      const hard = setTimeout(() => ac.abort(), HARD_MS);
+      try {
+        const body = { ...baseBody, generationConfig: generationConfig(model) };
+        const res = await fetch(`${BASE}/models/${encodeURIComponent(model)}:streamGenerateContent?alt=sse`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-goog-api-key': config.gemini.apiKey },
+          body: JSON.stringify(body),
+          signal: ac.signal,
+        });
+        clearTimeout(hard);
+        if (res.ok) {
+          if (settled) return ac.abort();
+          res.model = model;
+          res.attempts = failures;
+          res.abortController = ac;
+          inflight.delete(ac);
+          return finish(resolve, res, ac);
         }
+        const text = await res.text().catch(() => '');
+        const short = (text.match(/"message":\s*"([^"]+)"/) || [])[1] || text.slice(0, 160);
+        inflight.delete(ac);
+        if (res.status === 400 && /thinking/i.test(short)) {
+          const n = (thinkingChoice.get(model) || 0) + 1;
+          if (n < THINKING_VARIANTS.length) {
+            thinkingChoice.set(model, n);
+            return attempt(model); // same model, next thinking setting
+          }
+        }
+        failures.push(`${model} ${res.status}`);
+        if (res.status === 404) missing.add(model);
+        if (BUSY.has(res.status) || res.status === 404) return dropOut();
+        return finish(reject, new Error(`Gemini ${res.status} (${model}): ${short}`));
+      } catch (err) {
+        clearTimeout(hard);
+        inflight.delete(ac);
+        if (settled) return;
+        failures.push(`${model} ${err.name === 'AbortError' ? 'timeout' : err.message}`);
+        dropOut();
       }
-      failures.push(`${model} ${res.status}`);
-      if (!BUSY.has(res.status)) throw new Error(`Gemini ${res.status} (${model}): ${short}`);
-    } catch (err) {
-      clearTimeout(timer);
-      if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-      if (err.name === 'AbortError') failures.push(`${model} timeout`);
-      else if (/^Gemini \d/.test(err.message)) throw err;
-      else failures.push(`${model} ${err.message}`);
-    } finally {
-      signal?.removeEventListener('abort', onAbort);
-    }
-  }
-  throw new Error(`Gemini busy, every model failed: ${failures.join(', ')}`);
+    };
+
+    const launch = () => {
+      if (settled || next >= plan.length) return;
+      attempt(plan[next++]);
+      setTimeout(() => {
+        if (!settled && next < plan.length) launch();
+      }, HEDGE_MS);
+    };
+    launch();
+  });
 }
 
 async function* streamReply({ system, history, tools, signal }) {
@@ -121,6 +157,7 @@ async function* streamReply({ system, history, tools, signal }) {
   if (tools && tools.length) body.tools = [{ functionDeclarations: tools }];
 
   const res = await openStream(body, signal);
+  signal?.addEventListener('abort', () => res.abortController.abort());
   yield { type: 'meta', model: res.model, attempts: res.attempts };
 
   const decoder = new TextDecoder();

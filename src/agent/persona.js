@@ -6,6 +6,7 @@ module.exports = {
   greeting: 'Hello! Thanks for calling. How can I help you today?',
   // Said while a tool runs, so the caller never hears dead air.
   filler: 'One moment, let me check.',
+  goodbye: 'Okay, thank you for calling. Take care, goodbye!',
   // Said if the model is slow to start answering, so the line never goes quiet.
   holdOn: 'Hmm, just a second.',
   instructions: `

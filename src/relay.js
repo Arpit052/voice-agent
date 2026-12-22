@@ -73,7 +73,15 @@ class RelaySession {
     this.cancelEnd();
     store.addTurn(this.call, { role: 'caller', text, lang: lang || null, status: 'done' });
     this.history.push({ role: 'user', text });
+    if (agent.wantsToHangUp(text)) return this.hangUp(receivedAt);
     this.respond(receivedAt);
+  }
+
+  // Caller clearly asked to end the call: goodbye and hang up, no model needed.
+  hangUp(t0) {
+    this.speakFixed(agent.goodbye, { firstTokenMs: Date.now() - t0 });
+    store.addEvent(this.call, { kind: 'tool', name: 'end_call', args: { reason: 'caller asked to hang up' }, result: { ok: true }, ms: 0, turnId: this.lastAgentTurn.id });
+    this.scheduleEnd(agent.goodbye);
   }
 
   onInterrupt(msg) {
@@ -101,9 +109,9 @@ class RelaySession {
     this.abort = null;
     // A reply that never got a word out is dropped from the transcript.
     const t = this.lastAgentTurn;
-    if (t && !t.text && (t.status === 'thinking' || t.status === 'tool')) {
-      store.updateTurn(this.call, t, { status: 'skipped' });
-    }
+    if (!t || !['thinking', 'tool', 'speaking'].includes(t.status)) return;
+    const onlyFiller = !t.text || t.firstTokenMs == null; // the model never got a word out
+    store.updateTurn(this.call, t, { status: onlyFiller ? 'skipped' : 'cut' });
   }
 
   cancelEnd() {
@@ -130,10 +138,13 @@ class RelaySession {
     let spoken = '';
     let endRequested = false;
     let fillerSent = false;
+    let gotOutput = false;
     const stale = () => gen !== this.gen;
 
-    const say = (chunk) => {
-      if (turn.firstTokenMs == null) turn.firstTokenMs = Date.now() - t0;
+    // firstTokenMs = time to the model's first real word (fillers don't count).
+    const say = (chunk, filler = false) => {
+      if (filler) turn.fillerMs = turn.fillerMs ?? Date.now() - t0;
+      else if (turn.firstTokenMs == null) turn.firstTokenMs = Date.now() - t0;
       spoken += chunk;
       this.token(chunk, false);
       store.updateTurn(this.call, turn, { text: spoken, status: 'speaking' });
@@ -144,7 +155,7 @@ class RelaySession {
       if (stale() || spoken) return;
       fillerSent = true;
       turn.heldOn = true;
-      say(agent.holdOn + ' ');
+      say(agent.holdOn + ' ', true);
     }, HOLD_ON_MS);
 
     try {
@@ -160,6 +171,7 @@ class RelaySession {
           signal: ac.signal,
         })) {
           if (stale()) return;
+          if (ev.type === 'text' || ev.type === 'tool_call') gotOutput = true;
           if (ev.type === 'text') {
             roundText += ev.text;
             parts.push({ text: ev.text });
@@ -172,6 +184,7 @@ class RelaySession {
           }
         }
         if (stale()) return;
+        if (!gotOutput) throw new Error('The model sent back an empty reply');
 
         this.history.push(calls.length ? { role: 'assistant', parts } : { role: 'assistant', text: roundText });
         if (!calls.length) break;
@@ -179,7 +192,7 @@ class RelaySession {
         for (const c of calls) {
           if (c.name !== 'end_call' && !spoken && !fillerSent) {
             fillerSent = true;
-            say(agent.filler + ' ');
+            say(agent.filler + ' ', true);
           }
           const started = Date.now();
           store.updateTurn(this.call, turn, { status: 'tool', tool: c.name });

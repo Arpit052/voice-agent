@@ -98,7 +98,8 @@
       body = esc(t.text);
     }
     let lat = t.role === 'agent' && t.firstTokenMs != null ? `<span class="lat mono">${t.firstTokenMs} ms</span>` : '';
-    if (t.retries) lat += `<span class="lat" title="${esc(t.model || '')}">${t.retries} retr${t.retries > 1 ? 'ies' : 'y'}</span>`;
+    const primary = App.info?.brain;
+    if (t.model && t.model !== primary) lat += `<span class="lat" title="Main model was busy or slow">via ${esc(t.model.replace('gemini-', ''))}</span>`;
     return `<li class="turn ${t.role}"><div class="who"><b>${esc(who)}</b>${at}${lat}</div><div class="bubble">${body}</div></li>`;
   }
 
