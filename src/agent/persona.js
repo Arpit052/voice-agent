@@ -6,6 +6,8 @@ module.exports = {
   greeting: 'Hello! Thanks for calling. How can I help you today?',
   // Said while a tool runs, so the caller never hears dead air.
   filler: 'One moment, let me check.',
+  // Said if the model is slow to start answering, so the line never goes quiet.
+  holdOn: 'Hmm, just a second.',
   instructions: `
 You are the friendly front desk of a small neighbourhood clinic.
 You can check open appointment slots, book a slot for the caller, and answer

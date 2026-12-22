@@ -150,7 +150,64 @@
     if (!speaking) speakNext();
   }
 
+  // --- voice choice for the browser test call -------------------------------
+  // Natural/neural voices sound far better than the default robotic ones, so
+  // rank them first. The choice is remembered on this device.
+  const select = $('voiceSelect');
+  let chosen = null;
+  const store = {
+    get: () => { try { return localStorage.getItem('voice'); } catch { return null; } },
+    set: (v) => { try { localStorage.setItem('voice', v); } catch {} },
+  };
+
+  function score(v, lang) {
+    let s = 0;
+    const base = lang.split('-')[0];
+    if (v.lang === lang) s += 50;
+    else if (v.lang.startsWith(base)) s += 30;
+    else if (v.lang.startsWith('hi') || v.lang.startsWith('en')) s += 10;
+    if (/natural|neural|online|premium|enhanced/i.test(v.name)) s += 40;
+    if (/google/i.test(v.name)) s += 20;
+    if (/neerja|prabhat|swara|madhur|aarav|ananya/i.test(v.name)) s += 15;
+    if (v.localService === false) s += 5;
+    return s;
+  }
+
+  function listVoices() {
+    if (!synth) return;
+    const lang = window.App.info?.voice?.language || 'en-IN';
+    const voices = synth
+      .getVoices()
+      .filter((v) => /^(en|hi)/i.test(v.lang))
+      .sort((a, b) => score(b, lang) - score(a, lang));
+    if (!voices.length) return;
+    const saved = store.get();
+    chosen = voices.find((v) => v.voiceURI === saved) || voices[0];
+    select.innerHTML = voices
+      .map((v) => `<option value="${v.voiceURI.replace(/"/g, '&quot;')}" ${v === chosen ? 'selected' : ''}>${v.name.replace(/</g, '&lt;')} · ${v.lang}</option>`)
+      .join('');
+  }
+  if (synth) {
+    listVoices();
+    synth.addEventListener?.('voiceschanged', listVoices);
+    setTimeout(listVoices, 800);
+  } else {
+    select.innerHTML = '<option>Speech is not supported in this browser</option>';
+  }
+  select.addEventListener('change', () => {
+    chosen = synth.getVoices().find((v) => v.voiceURI === select.value) || chosen;
+    store.set(select.value);
+  });
+  $('voiceTry').addEventListener('click', () => {
+    if (!synth || speaking) return;
+    synth.cancel();
+    const u = new SpeechSynthesisUtterance(window.App.info?.greeting || 'Hello! How can I help you today?');
+    if (chosen) { u.voice = chosen; u.lang = chosen.lang; }
+    synth.speak(u);
+  });
+
   function pickVoice(lang) {
+    if (chosen) return chosen;
     const voices = synth.getVoices();
     return voices.find((v) => v.lang === lang) || voices.find((v) => v.lang.startsWith(lang.split('-')[0])) || null;
   }
@@ -168,8 +225,8 @@
     current = { text, idx: 0 };
     const u = new SpeechSynthesisUtterance(text);
     const lang = window.App.info?.voice?.language || 'en-IN';
-    u.lang = lang;
     const v = pickVoice(lang);
+    u.lang = v ? v.lang : lang;
     if (v) u.voice = v;
     u.rate = 1.04;
     u.onstart = () => {

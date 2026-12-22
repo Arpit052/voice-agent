@@ -166,6 +166,20 @@ async function main() {
   ok(tried.join(',') === `${config.gemini.model},${config.gemini.model},backup-model`, 'busy model: retried once, then fell back (' + tried.join(' > ') + ')');
   ok(out2[0].type === 'meta' && out2[0].model === 'backup-model' && out2.at(-1).text === 'Hi!', 'fallback model answers and is reported');
 
+  // A model that rejects a thinking setting gets the next one, same model.
+  const sent = [];
+  global.fetch = async (url, opts) => {
+    sent.push(JSON.parse(opts.body).generationConfig.thinkingConfig || null);
+    if (sent.length === 1) return { ok: false, status: 400, text: async () => '{"error":{"message":"Thinking level minimal is not supported for this model."}}' };
+    const body = (async function* () {
+      yield Buffer.from(`data: ${JSON.stringify({ candidates: [{ content: { parts: [{ text: 'Ok' }] } }] })}\n\n`);
+    })();
+    return { ok: true, body };
+  };
+  config.gemini.model = 'thinky-model';
+  for await (const _ of gemini.streamReply({ system: 's', history: [], tools: [] }));
+  ok(sent[0]?.thinkingLevel === 'minimal' && sent[1]?.thinkingBudget === 0, 'unsupported thinking setting: falls back to the next fastest one');
+
   // A config error (bad key) fails fast instead of retrying.
   tried.length = 0;
   global.fetch = async (url) => {

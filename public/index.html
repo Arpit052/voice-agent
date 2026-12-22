@@ -56,7 +56,12 @@
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg>
         </button>
       </form>
-      <p class="hint" id="talkHint">Runs in your browser with the same engine a phone call uses. Headphones help.</p>
+      <div class="voice-row">
+        <label for="voiceSelect" class="label">Test-call voice</label>
+        <select id="voiceSelect" aria-label="Voice for the browser test call"><option>Loading voices…</option></select>
+        <button type="button" class="btn-small" id="voiceTry">Preview</button>
+      </div>
+      <p class="hint" id="talkHint">Runs in your browser with the same engine a phone call uses. Headphones help. Phone calls use the phone voice set on the server.</p>
 
       <div class="divider"><span>or on a real phone</span></div>
 

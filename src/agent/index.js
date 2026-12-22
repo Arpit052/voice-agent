@@ -26,6 +26,7 @@ module.exports = {
   name: persona.name,
   greeting: persona.greeting,
   filler: persona.filler || 'One moment.',
+  holdOn: persona.holdOn || 'Just a second.',
   systemPrompt,
   tools: tools.declarations,
   runTool: tools.run,

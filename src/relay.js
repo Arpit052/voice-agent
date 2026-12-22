@@ -9,6 +9,7 @@ const agent = require('./agent');
 const llm = require('./llm');
 
 const MAX_TOOL_ROUNDS = 4;
+const HOLD_ON_MS = Number(process.env.HOLD_ON_MS || 2200);
 
 class RelaySession {
   constructor({ send, close, channel }) {
@@ -138,6 +139,14 @@ class RelaySession {
       store.updateTurn(this.call, turn, { text: spoken, status: 'speaking' });
     };
 
+    // Model slow to start? Fill the silence once instead of leaving dead air.
+    const slowTimer = setTimeout(() => {
+      if (stale() || spoken) return;
+      fillerSent = true;
+      turn.heldOn = true;
+      say(agent.holdOn + ' ');
+    }, HOLD_ON_MS);
+
     try {
       for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
         const parts = [];
@@ -185,12 +194,14 @@ class RelaySession {
         if (endRequested && spoken.trim()) break;
       }
 
+      clearTimeout(slowTimer);
       if (stale()) return;
       this.token('', true);
       store.updateTurn(this.call, turn, { status: 'done', totalMs: Date.now() - t0 });
       if (this.abort === ac) this.abort = null;
       if (endRequested) this.scheduleEnd(spoken);
     } catch (err) {
+      clearTimeout(slowTimer);
       if (err.name === 'AbortError' || stale()) return;
       console.error('[relay] reply failed:', err.message);
       store.addEvent(this.call, { kind: 'error', detail: err.message });

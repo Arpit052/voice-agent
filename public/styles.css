@@ -132,6 +132,11 @@ button:disabled { cursor: not-allowed; opacity: 0.45; }
 .btn-send { width: 38px; height: 38px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.08); display: grid; place-items: center; }
 .btn-send svg { width: 16px; height: 16px; fill: var(--ink); }
 
+.voice-row { display: flex; align-items: center; gap: 8px; margin-top: 14px; }
+.voice-row .label { margin: 0; white-space: nowrap; }
+.voice-row select { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 999px; border: 1px solid var(--line); background: rgba(0, 0, 0, 0.25); color: var(--ink); outline: none; }
+.voice-row select option { background: #111318; }
+
 .divider { display: flex; align-items: center; gap: 12px; margin: 24px 0 18px; color: var(--ink-3); font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; }
 .divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--line); }
 
